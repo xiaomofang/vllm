@@ -1247,6 +1247,8 @@ vllm bench serve --model Qwen/Qwen3.5-2B \
 
 This will replay the first 100 lines from the trace file `conversation.jsonl`.  
 
+The `timed_trace` dataset uses recorded timestamps by default. To apply a synthetic ramp-up rate to the same prompts, pass `--no-self-timed` along with the ramp-up options.
+
 </details>
 
 ### 🧪 Hashing Benchmarks

@@ -1926,8 +1926,8 @@ def add_cli_args(parser: FlexibleArgumentParser):
         help="Use timing information from the traces instead of the configuration. "
         "This is useful when replaying traces faithfully based on their timestamps. "
         "When unset, defaults to False, except for --dataset-name=timed_trace where "
-        "it defaults to True. Use --no-self-timed to force off. When off, user "
-        "defined generation rates are used and in trace timing info is ignored.",
+        "it defaults to True. Use --no-self-timed to set a synthetic request rate, "
+        "including with --ramp-up-strategy.",
     )
     parser.add_argument(
         "--percentile-metrics",
@@ -2161,8 +2161,31 @@ async def main_async(args: argparse.Namespace) -> dict[str, Any]:
         except ValueError as e:
             raise ValueError(f"Invalid --timeline-itl-thresholds format: {e}") from e
 
+    if args.dataset_name == "timed_trace":
+        if args.backend not in ("vllm", "openai"):
+            raise ValueError(
+                "timed_trace dataset passes pre-tokenized prompts (list[int])"
+                " and requires a completions backend ('vllm' or 'openai')."
+            )
+        # Generate until the trace's specified output length.
+        args.ignore_eos = True
+        if args.self_timed is None:
+            args.self_timed = True
+    elif args.self_timed is not None:
+        raise ValueError(
+            "--self-timed/--no-self-timed is only supported with "
+            "--dataset-name=timed_trace"
+        )
+    else:
+        args.self_timed = False
+
     # Validate ramp-up arguments
     if args.ramp_up_strategy is not None:
+        if args.self_timed:
+            raise ValueError(
+                "--ramp-up-strategy cannot be used while replaying trace timestamps. "
+                "Use --no-self-timed to schedule requests with ramp-up."
+            )
         if args.request_rate != float("inf"):
             raise ValueError(
                 "When using ramp-up, do not specify --request-rate. "
@@ -2273,29 +2296,6 @@ async def main_async(args: argparse.Namespace) -> dict[str, Any]:
         and args.backend in OPENAI_COMPATIBLE_BACKENDS
     ):
         args.ignore_eos = True
-
-    if args.dataset_name == "timed_trace":
-        if args.backend not in ("vllm", "openai"):
-            raise ValueError(
-                "timed_trace dataset passes pre-tokenized prompts (list[int])"
-                " and requires a completions backend ('vllm' or 'openai')."
-            )
-        # timed_trace carries per-request timestamps;
-        # ignore EOS so generation runs to the trace's specified output length,
-        # and default to using those timestamps for scheduling unless the user
-        # opted out.
-        args.ignore_eos = True
-        if args.self_timed is None:
-            args.self_timed = True
-    else:
-        # if this is set for anything else, it is an error
-        if args.self_timed is not None:
-            raise ValueError(
-                "--self-timed/--no-self-timed is only supported with "
-                "--dataset-name=timed_trace"
-            )
-        # for any non self-timed trace, this is False
-        args.self_timed = False
 
     # Load the dataset.
     input_requests = get_samples(args, tokenizer)
